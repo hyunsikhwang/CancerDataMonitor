@@ -35,16 +35,31 @@ jobs:
         git config --global user.name "GitHub Actions"
         git config --global user.email "actions@github.com"
 
-        # 변경사항이 있으면 커밋
+        starting_head="$(git rev-parse HEAD)"
+
+        # 변경사항이 있으면 커밋 (실제 커밋 오류는 실패로 처리)
         git add period_config.json
-        git commit -m "Update cancer data period $(date +'%Y-%m-%d %H:%M')" || echo "No data changes to commit"
+        if git diff --cached --quiet; then
+          echo "No data changes to commit"
+        else
+          git commit -m "Update cancer data period $(date +'%Y-%m-%d %H:%M')"
+        fi
 
         # Self Keep Alive: 매주 일요일 00:00 UTC 경에 dummy 파일 업데이트
         # (30분 간격으로 실행되므로 00:00~00:30 사이에 한 번 실행됨)
         if [ "$(date +%u)" = "7" ] && [ "$(date +%H)" = "00" ] && [ "$(date +%M)" -lt "30" ]; then
           echo "Keep alive at $(date)" > keep_alive.txt
           git add keep_alive.txt
-          git commit -m "Keep alive commit" || echo "Keep alive already updated"
+          if git diff --cached --quiet; then
+            echo "Keep alive already updated"
+          else
+            git commit -m "Keep alive commit"
+          fi
         fi
 
-        git push
+        # 새 커밋이 없는 경우 불필요한 원격 쓰기 요청 생략
+        if [ "$(git rev-parse HEAD)" = "$starting_head" ]; then
+          echo "No new commits; skipping git push"
+        else
+          git push
+        fi
