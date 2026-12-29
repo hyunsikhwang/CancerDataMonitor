@@ -5,9 +5,19 @@ on:
     # 30분 간격으로 실행
     - cron: '*/30 * * * *'
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/CancerDataMonitor.yaml'
+      - 'CancerDataMonitor.py'
 
 permissions:
   contents: write
+
+concurrency:
+  group: cancer-data-monitor-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   monitor:
