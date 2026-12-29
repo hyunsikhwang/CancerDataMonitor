@@ -11,6 +11,7 @@ import urllib3
 import logging
 import os
 import json
+import time
 
 # 로깅 설정
 logging.basicConfig(
@@ -33,43 +34,35 @@ def fetch_cancer_data():
     """
     url = "https://kosis.kr/statisticsList/selectMetaTreeData.do?vwcd=MT_OTITLE&rootId=117_11744"
     
-    try:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-            "Referer": "https://kosis.kr/"
-        }
-
-        response = requests.get(url, headers=headers, timeout=10, verify=False)
-        response.raise_for_status()
-        
-        data = response.json()
-        result_tree_list = data.get('resultTreeList', [])
-        
-        if not result_tree_list:
-            logger.warning("JSON 결과에서 resultTreeList를 찾을 수 없거나 비어 있습니다.")
-            return None
-
-        # 모든 항목의 name과 prdInfo를 추출하여 딕셔너리로 반환
-        periods = {}
-        for item in result_tree_list:
-            name = item.get('name')
-            prd_info = item.get('prdInfo')
-            if name and prd_info:
-                periods[name] = prd_info
-
-        if periods:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+        "Referer": "https://kosis.kr/"
+    }
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        try:
+            response = requests.get(url, headers=headers, timeout=(15, 30), verify=False)
+            response.raise_for_status()
+            data = response.json()
+            result_tree_list = data.get('resultTreeList', []) if isinstance(data, dict) else []
+            if not isinstance(result_tree_list, list):
+                raise ValueError("KOSIS 응답의 resultTreeList 형식이 올바르지 않습니다.")
+            periods = {
+                item['name']: item['prdInfo']
+                for item in result_tree_list
+                if isinstance(item, dict) and item.get('name') and item.get('prdInfo')
+            }
+            if not periods:
+                raise ValueError("KOSIS 응답에서 유효한 수록기간 정보를 찾을 수 없습니다.")
             logger.info(f"{len(periods)}개의 수록기간 정보를 가져왔습니다.")
             return periods
-        else:
-            logger.warning("수록기간 정보를 찾을 수 없습니다.")
-            return None
-        
-    except requests.exceptions.RequestException as e:
-        logger.error(f"데이터 가져오기 실패: {e}")
-        return None
-    except Exception as e:
-        logger.error(f"예상치 못한 오류: {e}")
-        return None
+        except (requests.exceptions.RequestException, ValueError) as e:
+            if attempt == max_attempts:
+                logger.error(f"데이터 가져오기 최종 실패 ({attempt}/{max_attempts}): {e}")
+                return None
+            delay = 2 ** attempt
+            logger.warning(f"데이터 가져오기 실패 ({attempt}/{max_attempts}): {e}; {delay}초 후 재시도")
+            time.sleep(delay)
 
 
 def check_period_change(current_periods):
@@ -158,14 +151,18 @@ def main():
 
         if period_changed:
             message = f"암 데이터 수록기간이 변경되었습니다:\n{changes_text}"
-            send_ntfy_notification(message)
+            if not send_ntfy_notification(message):
+                logger.error("알림 전송 실패: 변경사항을 커밋하지 않고 다음 실행에서 재시도합니다.")
+                return 1
         else:
             logger.info("수록기간 변경 없음")
     else:
         logger.error("수록기간 정보를 가져오는 데 실패했습니다.")
+        return 1
     
     logger.info("암 데이터 모니터링 완료")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
