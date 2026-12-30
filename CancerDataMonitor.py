@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
+# Reserved for KOSIS transport failures before any notification or state change.
+KOSIS_UNREACHABLE = 75
+
+
 def fetch_cancer_data():
     """
     KOSIS 사이트에서 암 데이터 수록기간 가져오기 (JSON API 사용)
@@ -59,6 +63,8 @@ def fetch_cancer_data():
         except (requests.exceptions.RequestException, ValueError) as e:
             if attempt == max_attempts:
                 logger.error(f"데이터 가져오기 최종 실패 ({attempt}/{max_attempts}): {e}")
+                if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+                    raise
                 return None
             delay = 2 ** attempt
             logger.warning(f"데이터 가져오기 실패 ({attempt}/{max_attempts}): {e}; {delay}초 후 재시도")
@@ -143,8 +149,11 @@ def main():
     메인 함수
     """
     logger.info("암 데이터 모니터링 시작")
-    current_periods = fetch_cancer_data()
-    
+    try:
+        current_periods = fetch_cancer_data()
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        return KOSIS_UNREACHABLE
+
     if current_periods:
         # 수록기간 변경 감지
         period_changed, changes_text = check_period_change(current_periods)
